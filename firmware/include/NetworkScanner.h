@@ -3,157 +3,215 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
-#include <ESP32Ping.h>
-#include <ArduinoJson.h>
+#include <WiFiUdp.h>
 #include <lwip/etharp.h>
-#include <lwip/ip_addr.h>
+#include <lwip/ip4_addr.h>
 #include <bitset>
+#include "config.h"
 
+// ARP scanner for the local subnet.
+//
+// How it works: sending any IP packet to an address on our own subnet makes
+// lwIP broadcast an ARP request for it. A host that is present answers with
+// its MAC, which lands in lwIP's ARP table, where we read it. ARP cannot be
+// firewalled on a host, so this finds devices that ignore pings.
+//
+// Two sweeps over the range:
+//   sweep 1 waits SCAN_SWEEP1_WAIT_MS per batch and catches devices that are
+//           awake;
+//   sweep 2 retries only the addresses still missing and waits
+//           SCAN_SWEEP2_WAIT_MS, long enough for lwIP to repeat the ARP
+//           request (it retries pending entries once a second) and for phones
+//           and laptops in WiFi power save to wake up and answer.
+//
+// The scan is a state machine driven from loop(): it never blocks, so MQTT
+// keepalives, commands and OTA keep working while it runs. A full /24 takes
+// about 45 seconds.
+//
+// lwIP's ARP table only has ARP_TABLE_SIZE (10) slots, and when it is full a
+// new request evicts the oldest *resolved* entry first. So a batch must be
+// smaller than the table, and answers are copied out of the table on every
+// loop() pass instead of once at the end of the wait: otherwise an MQTT packet
+// to the router could evict an answer before we read it.
 class NetworkScanner {
 public:
-    typedef void (*ResultCallback)(String jsonResult);
+    // Called with a JSON string for every event and every device found.
+    typedef void (*ResultCallback)(const char* json);
 
-    NetworkScanner(ResultCallback callback) : onResult(callback), scanning(false) {}
+    explicit NetworkScanner(ResultCallback callback) : onResult(callback) {}
 
+    // Returns false if a scan is already running or WiFi has no address.
     bool startScan() {
-        if (scanning) {
-            Serial.println("Scan already in progress. Ignoring request.");
-            return false;
+        if (scanning) return false;
+
+        uint32_t ip = ntohl((uint32_t)WiFi.localIP());
+        uint32_t mask = ntohl((uint32_t)WiFi.subnetMask());
+        if (ip == 0 || mask == 0) return false;
+
+        uint32_t network = ip & mask;
+        uint32_t broadcast = network | ~mask;
+        // Subnets larger than a /24 are clamped to the /24 we are in: the
+        // result bitmap and a sane scan time both assume at most 254 hosts.
+        if (broadcast - network > 255) {
+            network = ip & 0xFFFFFF00UL;
+            broadcast = network | 0xFFUL;
         }
+        if (broadcast - network < 2) return false;   // /31 and /32 have no host range
+
+        ownIp = ip;
+        firstHost = network + 1;
+        hostCount = broadcast - network - 1;
+        found.reset();
+        sweep = 0;
+        sweepFound[0] = sweepFound[1] = 0;
+        cursor = 0;
+        startedAt = millis();
+        phase = SEND;
         scanning = true;
-        scanIndex = 1;
-        devicesFound = 0;
-        currentSweep = 0;
-        for (int i = 0; i < MAX_SWEEPS; i++) sweepFound[i] = 0;
-        foundIps.reset();
-        
-        IPAddress localIP = WiFi.localIP();
-        subnetPrefix = String(localIP[0]) + "." + String(localIP[1]) + "." + String(localIP[2]) + ".";
-        
-        Serial.printf("\n[SCAN] Starting network scan on %s0/24...\n", subnetPrefix.c_str());
+
+        Serial.printf("[SCAN] Scanning %s - %s (%u hosts)\n",
+                      toIp(firstHost).toString().c_str(),
+                      toIp(firstHost + hostCount - 1).toString().c_str(),
+                      (unsigned)hostCount);
         return true;
     }
 
-    void loop() {
-        if (!scanning) return;
-
-        if (scanIndex > 254) {
-            currentSweep++;
-            if (currentSweep >= MAX_SWEEPS) {
-                finishScan();
-                return;
-            } else {
-                scanIndex = 1;
-                Serial.printf("[SCAN] Transitioning to Sweep %d (Thorough ICMP Fallback)...\n", currentSweep + 1);
-                return; 
-            }
-        }
-
-        int batchSize = 10;
-        int endIndex = min(scanIndex + batchSize, 255);
-        
-        // 1. Send UDP triggers for the batch (dummy WOL packets to port 9)
-        for (int i = scanIndex; i < endIndex; i++) {
-            if (foundIps.test(i)) continue;
-
-            String targetIP = subnetPrefix + String(i);
-            IPAddress target;
-            if (target.fromString(targetIP)) {
-                udp.beginPacket(target, 9);
-                udp.write(0);
-                udp.endPacket();
-            }
-        }
-
-        // 2. Wait for ARP resolution
-        delay(50); 
-
-        // 3. Process the batch
-        for (int i = scanIndex; i < endIndex; i++) {
-            if (foundIps.test(i)) continue;
-
-            String targetIP = subnetPrefix + String(i);
-            String mac = getMacFromArp(targetIP);
-            
-            // 4. ICMP Fallback ONLY on second sweep
-            if (mac == "unknown" && currentSweep > 0) {
-                if (Ping.ping(targetIP.c_str(), 1)) {
-                    mac = getMacFromArp(targetIP);
-                }
-            }
-            
-            if (mac != "unknown") {
-                foundIps.set(i);
-                sweepFound[currentSweep]++;
-                devicesFound++;
-                JsonDocument doc;
-                doc["ip"] = targetIP;
-                doc["mac"] = mac;
-                doc["status"] = "online";
-                doc["sweep"] = currentSweep + 1;
-                
-                String output;
-                serializeJson(doc, output);
-                onResult(output);
-            }
-        }
-        
-        scanIndex = endIndex;
+    // Stop without reporting, e.g. when WiFi drops mid-scan.
+    void cancel() {
+        if (scanning) Serial.println("[SCAN] Cancelled");
+        scanning = false;
     }
 
     bool isScanning() { return scanning; }
 
-private:
-    ResultCallback onResult;
-    WiFiUDP udp;
-    bool scanning;
-    int scanIndex;
-    int devicesFound;
-    int currentSweep;
-    int sweepFound[2];
-    const int MAX_SWEEPS = 2;
-    std::bitset<256> foundIps;
-    String subnetPrefix;
+    uint32_t rangeFirst() { return firstHost; }      // host byte order
+    uint32_t rangeSize() { return hostCount; }
 
-    void finishScan() {
-        scanning = false;
-        Serial.println("\n--- SCAN SUMMARY ---");
-        Serial.printf("Total Devices Found: %d\n", devicesFound);
-        Serial.printf("Sweep 1 (UDP-Fast)  : %d devices\n", sweepFound[0]);
-        Serial.printf("Sweep 2 (ICMP-Deep) : %d NEW devices\n", sweepFound[1]);
-        Serial.println("--------------------\n");
-        
-        JsonDocument doc;
-        doc["event"] = "scan_complete";
-        doc["total_found"] = devicesFound;
-        doc["sweep1"] = sweepFound[0];
-        doc["sweep2"] = sweepFound[1];
-        String output;
-        serializeJson(doc, output);
-        onResult(output);
+    void loop() {
+        if (!scanning) return;
+
+        if (phase == SEND) {
+            sendBatch();
+        } else {
+            collectAnswers();
+            unsigned long wait = sweep == 0 ? SCAN_SWEEP1_WAIT_MS : SCAN_SWEEP2_WAIT_MS;
+            if (batchPending == 0 || millis() - batchSentAt >= wait) advance();
+        }
     }
 
-    String getMacFromArp(String ipStr) {
-        ip4_addr_t target_ip;
-        ip4addr_aton(ipStr.c_str(), &target_ip);
-        
-        struct eth_addr* eth_ret;
-        ip4_addr_t* ip_ret;
-        struct netif* netif_ret;
-        
-        // Check LwIP ARP table for the MAC address of the IP we just pinged
-        for (int i = 0; i < ARP_TABLE_SIZE; i++) {
-            if (etharp_get_entry(i, &ip_ret, &netif_ret, &eth_ret)) {
-                if (ip_ret->addr == target_ip.addr) {
-                    char macBuf[18];
-                    snprintf(macBuf, sizeof(macBuf), "%02X:%02X:%02X:%02X:%02X:%02X",
-                             eth_ret->addr[0], eth_ret->addr[1], eth_ret->addr[2],
-                             eth_ret->addr[3], eth_ret->addr[4], eth_ret->addr[5]);
-                    return String(macBuf);
-                }
+    static IPAddress toIp(uint32_t hostOrder) { return IPAddress(htonl(hostOrder)); }
+
+private:
+    // Leave two ARP slots free for the router and one other peer.
+    static const uint8_t BATCH_SIZE = ARP_TABLE_SIZE > 4 ? ARP_TABLE_SIZE - 2 : 2;
+    static const uint8_t SWEEPS = 2;
+    enum Phase { SEND, WAIT };
+
+    ResultCallback onResult;
+    WiFiUDP udp;
+    bool scanning = false;
+    Phase phase = SEND;
+    uint8_t sweep = 0;
+    uint32_t ownIp = 0;
+    uint32_t firstHost = 0;      // host byte order
+    uint32_t hostCount = 0;
+    uint32_t cursor = 0;         // index of the first host of the current batch
+    uint32_t batchEnd = 0;       // one past the last host of the current batch
+    uint8_t batchPending = 0;    // probes in this batch still without an answer
+    unsigned long batchSentAt = 0;
+    unsigned long startedAt = 0;
+    uint16_t sweepFound[SWEEPS] = {0, 0};
+    std::bitset<254> found;
+
+    void sendBatch() {
+        batchEnd = min(cursor + BATCH_SIZE, hostCount);
+        batchPending = 0;
+        for (uint32_t i = cursor; i < batchEnd; i++) {
+            uint32_t host = firstHost + i;
+            if (found.test(i) || host == ownIp) continue;
+            // One byte to the UDP discard port. The payload is irrelevant; the
+            // ARP request that lwIP sends first is the actual probe.
+            if (udp.beginPacket(toIp(host), 9)) {
+                udp.write((uint8_t)0);
+                udp.endPacket();
             }
+            batchPending++;
         }
-        return "unknown";
+        batchSentAt = millis();
+        phase = WAIT;
+    }
+
+    // Copy every new answer out of the ARP table.
+    // Reading is finished before anything is published, because a publish may
+    // need an ARP slot for the router and recycle an answer not yet read.
+    void collectAnswers() {
+        uint32_t hosts[ARP_TABLE_SIZE];
+        struct eth_addr macs[ARP_TABLE_SIZE];
+        uint8_t answers = 0;
+
+        for (size_t slot = 0; slot < ARP_TABLE_SIZE; slot++) {
+            ip4_addr_t* entryIp;
+            struct netif* entryNetif;
+            struct eth_addr* entryMac;
+            if (!etharp_get_entry(slot, &entryIp, &entryNetif, &entryMac)) continue;
+
+            // Any address in the scan range counts, not just the current
+            // batch: an answer that arrives late is still an answer.
+            uint32_t host = ntohl(entryIp->addr);
+            if (host < firstHost || host >= firstHost + hostCount) continue;
+            if (found.test(host - firstHost) || host == ownIp) continue;
+
+            hosts[answers] = host;
+            macs[answers] = *entryMac;
+            answers++;
+        }
+
+        for (uint8_t i = 0; i < answers; i++) {
+            uint32_t index = hosts[i] - firstHost;
+            found.set(index);
+            sweepFound[sweep]++;
+            if (index >= cursor && index < batchEnd && batchPending > 0) batchPending--;
+            reportDevice(hosts[i], macs[i]);
+        }
+    }
+
+    void advance() {
+        cursor = batchEnd;
+        phase = SEND;
+        if (cursor < hostCount) return;
+
+        cursor = 0;
+        sweep++;
+        if (sweep < SWEEPS) {
+            Serial.printf("[SCAN] Sweep 1 found %u, starting sweep 2\n", sweepFound[0]);
+            return;
+        }
+        finish();
+    }
+
+    void reportDevice(uint32_t host, const struct eth_addr& mac) {
+        char json[128];
+        snprintf(json, sizeof(json),
+                 "{\"ip\":\"%s\",\"mac\":\"%02X:%02X:%02X:%02X:%02X:%02X\","
+                 "\"status\":\"online\",\"sweep\":%u}",
+                 toIp(host).toString().c_str(),
+                 mac.addr[0], mac.addr[1], mac.addr[2], mac.addr[3], mac.addr[4], mac.addr[5],
+                 sweep + 1);
+        onResult(json);
+    }
+
+    void finish() {
+        scanning = false;
+        unsigned long duration = millis() - startedAt;
+        Serial.printf("[SCAN] Done in %lu ms: %u devices (sweep 1: %u, sweep 2: %u)\n",
+                      duration, sweepFound[0] + sweepFound[1], sweepFound[0], sweepFound[1]);
+
+        char json[160];
+        snprintf(json, sizeof(json),
+                 "{\"event\":\"scan_complete\",\"total_found\":%u,\"sweep1\":%u,\"sweep2\":%u,"
+                 "\"duration_ms\":%lu}",
+                 sweepFound[0] + sweepFound[1], sweepFound[0], sweepFound[1], duration);
+        onResult(json);
     }
 };
 

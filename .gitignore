@@ -6,3 +6,7 @@ skills-lock.json
 .claude/
 CLAUDE.md
 n8n/stash/
+
+# Live n8n exports hold the Telegram chat id and n8n account details
+n8n/live-export-*.json
+n8n/netmon-mosquitto.json

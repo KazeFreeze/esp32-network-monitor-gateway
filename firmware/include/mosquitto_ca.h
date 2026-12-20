@@ -1,0 +1,21 @@
+#ifndef MOSQUITTO_CA_H
+#define MOSQUITTO_CA_H
+
+// Private CA of mqtt.bernardtapiru.com (my-mosquitto, ca/ca.crt).
+// Public certificate, valid until 2036-11-28. The firmware trusts only this
+// CA, so the broker cannot be impersonated with a publicly issued certificate.
+static const char MOSQUITTO_CA[] PROGMEM = R"PEM(
+-----BEGIN CERTIFICATE-----
+MIIBpDCCAUqgAwIBAgIUPNCEeQXBhVNFyHrwE1+y07FkmnYwCgYIKoZIzj0EAwIw
+ODEeMBwGA1UEAwwVYmVybmFyZHRhcGlydSBNUVRUIENBMRYwFAYDVQQKDA1iZXJu
+YXJkdGFwaXJ1MB4XDTI2MTIwMTE4MjcyOVoXDTM2MTEyODE4MjcyOVowODEeMBwG
+A1UEAwwVYmVybmFyZHRhcGlydSBNUVRUIENBMRYwFAYDVQQKDA1iZXJuYXJkdGFw
+aXJ1MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGO1GDWBRPM+I5bcfmdG3oUL5
+MkSz+2v3KkgRHOvh6GWN7JLY2qNCbQkWWARsEdnuKHirM0kVLzM2LucAGVQ/56My
+MDAwHQYDVR0OBBYEFJAp6Nt0MJFS+u+G3Kt+KHU3nK+SMA8GA1UdEwEB/wQFMAMB
+Af8wCgYIKoZIzj0EAwIDSAAwRQIhAKbqdW8I582sxmPS/iW/OGPL0qSy20LUDf3o
+u4mOu/6KAiAVStgd/1qBAA6lkROHKLvd2qgdz3dOe4WU/S/CzKrNUA==
+-----END CERTIFICATE-----
+)PEM";
+
+#endif // MOSQUITTO_CA_H

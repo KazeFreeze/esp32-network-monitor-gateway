@@ -12,53 +12,47 @@ public:
 
     void setup() {
         wol.setRepeat(3, 100);
-        updateBroadcastAddress();
     }
 
-    void updateBroadcastAddress() {
-        IPAddress broadcast = wol.calculateBroadcastAddress(WiFi.localIP(), WiFi.subnetMask());
-        wol.setBroadcastAddress(broadcast);
-    }
-
+    // Sends the magic packet to UDP port 9. Without an explicit broadcast
+    // address it goes to the subnet's directed broadcast (e.g. 192.168.1.255),
+    // worked out from the current DHCP lease on every call.
     bool sendWakeOnLan(const char* macStr, const char* broadcastStr = nullptr) {
         uint8_t macBytes[6];
         if (!parseMacAddress(macStr, macBytes)) {
-            Serial.printf("Error: Invalid MAC address format: %s\n", macStr);
+            Serial.printf("[WOL] Invalid MAC address: %s\n", macStr);
             return false;
         }
 
-        if (broadcastStr && strlen(broadcastStr) > 0) {
-            IPAddress broadcast;
-            if (broadcast.fromString(broadcastStr)) {
-                Serial.printf("Sending WOL to %s via %s\n", macStr, broadcastStr);
-                wol.setBroadcastAddress(broadcast);
-                wol.sendMagicPacket(macBytes, sizeof(macBytes), 9);
-                return true;
-            }
+        IPAddress broadcast;
+        if (!(broadcastStr && broadcastStr[0] && broadcast.fromString(broadcastStr))) {
+            broadcast = wol.calculateBroadcastAddress(WiFi.localIP(), WiFi.subnetMask());
         }
 
-        Serial.printf("Sending WOL to %s via local broadcast\n", macStr);
-        updateBroadcastAddress(); // Ensure address is current
-        wol.sendMagicPacket(macBytes, sizeof(macBytes), 9);
-        return true;
+        Serial.printf("[WOL] Waking %s via %s\n", macStr, broadcast.toString().c_str());
+        wol.setBroadcastAddress(broadcast);
+        return wol.sendMagicPacket(macBytes, sizeof(macBytes), 9);
     }
 
 private:
     WiFiUDP udp;
     WakeOnLan wol;
 
-    bool parseMacAddress(const char *macStr, uint8_t *macBytes) {
-        int values[6];
-        const char* format = strchr(macStr, '-') ? "%x-%x-%x-%x-%x-%x" : "%x:%x:%x:%x:%x:%x";
+    // Accepts AA:BB:CC:DD:EE:FF and AA-BB-CC-DD-EE-FF, nothing longer.
+    bool parseMacAddress(const char* macStr, uint8_t* macBytes) {
+        unsigned int values[6];
+        int consumed = 0;
+        const char* format = strchr(macStr, '-') ? "%2x-%2x-%2x-%2x-%2x-%2x%n"
+                                                 : "%2x:%2x:%2x:%2x:%2x:%2x%n";
 
         if (sscanf(macStr, format, &values[0], &values[1], &values[2],
-                   &values[3], &values[4], &values[5]) == 6) {
-            for (int i = 0; i < 6; i++) {
-                macBytes[i] = (uint8_t)values[i];
-            }
-            return true;
+                   &values[3], &values[4], &values[5], &consumed) != 6) {
+            return false;
         }
-        return false;
+        if (macStr[consumed] != '\0') return false;
+
+        for (int i = 0; i < 6; i++) macBytes[i] = (uint8_t)values[i];
+        return true;
     }
 };
 
