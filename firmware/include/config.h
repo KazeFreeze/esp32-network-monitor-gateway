@@ -6,7 +6,7 @@
 
 #include "secrets.h"
 
-#define FW_VERSION "2.0.0"
+#define FW_VERSION "2.1.0-proof"
 
 // --- Identity and topics ---------------------------------------------------
 // The broker's ACL for the netmon-node account only allows:

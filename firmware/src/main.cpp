@@ -7,6 +7,7 @@
 #include "WolManager.h"
 #include "StatusManager.h"
 #include "NetworkScanner.h"
+#include "DhcpListener.h"
 
 #ifdef OTA_PASSWORD
 #include <ArduinoOTA.h>
@@ -20,6 +21,8 @@ MqttManager mqtt;
 WolManager wol;
 StatusManager status;
 NetworkScanner scanner(onScanResult);
+DhcpListener dhcpListener;
+static uint8_t datagram[1472 + 1];  // IPv4 MTU 1500, plus one byte to detect oversize
 
 static unsigned long lastHeartbeat = 0;
 static bool bootReported = false;   // false until the first heartbeat got out
@@ -53,6 +56,7 @@ void publishHeartbeat() {
     hb["min_free_heap"] = ESP.getMinFreeHeap();
     hb["wifi_reconnects"] = wifi.reconnectCount();
     hb["mqtt_reconnects"] = mqtt.reconnectCount();
+    hb["dhcp_seen"] = dhcpListener.seen();
     hb["reset_reason"] = resetReason();
     hb["boot"] = !bootReported;   // true exactly once after every restart
 
@@ -164,6 +168,7 @@ static void otaLoop() {
         ArduinoOTA.onStart([]() {
             Serial.println("[OTA] Update starting");
             scanner.cancel();
+            dhcpListener.stop();
             mqtt.shutdown();
         });
         // handle() does not return while an update is being written.
@@ -210,12 +215,14 @@ void loop() {
         if (mqtt.nextCommand(command, sizeof(command))) handleCommand(command);
 
         scanner.loop();
+        dhcpListener.loop(datagram, sizeof(datagram));
 
         if (mqtt.isConnected() && millis() - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
             publishHeartbeat();
         }
     } else {
         scanner.cancel();
+        dhcpListener.stop();
     }
 
     // Last resort for a stuck radio or network stack. A wrong WiFi password or
