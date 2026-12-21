@@ -26,7 +26,8 @@ public:
         for (int i = 0; i < 2; i++) {
             int n = recv(fd, packet, capacity, MSG_DONTWAIT);
             if (n < 0) break;
-            if ((size_t)n < capacity && dhcp::isRequest(packet, n, ownMac)) requests++;
+            dhcp::Request request;
+            if ((size_t)n < capacity && dhcp::parse(packet, n, ownMac, request)) requests++;
         }
     }
 
