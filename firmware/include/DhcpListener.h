@@ -3,19 +3,22 @@
 
 #include <WiFi.h>
 #include <lwip/sockets.h>
-#include "DhcpPacket.h"
+#include "DhcpTelemetry.h"
+#include "MqttManager.h"
 
 // Receive only. Station mode leaves the server port free (the client uses 68).
 class DhcpListener {
 public:
     uint32_t seen() const { return requests; }
 
+    uint32_t published() const { return reports; }
+
     void stop() {
         if (fd >= 0) close(fd);
         fd = -1;
     }
 
-    void loop(uint8_t* packet, size_t capacity) {
+    void loop(uint8_t* packet, size_t capacity, MqttManager& mqtt) {
         uint32_t now = millis();
         if (now - lastPoll < 100) return;
         lastPoll = now;
@@ -27,14 +30,23 @@ public:
             int n = recv(fd, packet, capacity, MSG_DONTWAIT);
             if (n < 0) break;
             dhcp::Request request;
-            if ((size_t)n < capacity && dhcp::parse(packet, n, ownMac, request)) requests++;
+            if ((size_t)n >= capacity || !dhcp::parse(packet, n, ownMac, request)) continue;
+            requests++;
+            char json[400];
+            if (mqtt.isConnected() && dhcp::encode(request, json) &&
+                recent.due(request.mac, json, now) && mqtt.publish(TOPIC_DHCP, json)) {
+                recent.record(request.mac, json, now);
+                reports++;
+            }
         }
     }
 
 private:
     int fd = -1;
     uint8_t ownMac[6];
+    dhcp::Recent recent;
     uint32_t requests = 0;
+    uint32_t reports = 0;
     uint32_t lastPoll = 0;
     uint32_t lastFailure = 0;
 

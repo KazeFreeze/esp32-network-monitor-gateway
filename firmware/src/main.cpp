@@ -57,12 +57,16 @@ void publishHeartbeat() {
     hb["wifi_reconnects"] = wifi.reconnectCount();
     hb["mqtt_reconnects"] = mqtt.reconnectCount();
     hb["dhcp_seen"] = dhcpListener.seen();
+    hb["dhcp_pub"] = dhcpListener.published();
     hb["reset_reason"] = resetReason();
     hb["boot"] = !bootReported;   // true exactly once after every restart
 
-    char json[384];
-    serializeJson(hb, json, sizeof(json));
-    if (mqtt.publish(TOPIC_HEARTBEAT, json)) bootReported = true;
+    char json[384];  // 319 bytes with default id and maximum-width fields
+    if (hb.overflowed() || serializeJson(hb, json, sizeof(json)) >= sizeof(json)) {
+        Serial.println("[MQTT] Heartbeat overflow");
+    } else if (mqtt.publish(TOPIC_HEARTBEAT, json)) {
+        bootReported = true;
+    }
     lastHeartbeat = millis();
 }
 
@@ -215,7 +219,7 @@ void loop() {
         if (mqtt.nextCommand(command, sizeof(command))) handleCommand(command);
 
         scanner.loop();
-        dhcpListener.loop(datagram, sizeof(datagram));
+        dhcpListener.loop(datagram, sizeof(datagram), mqtt);
 
         if (mqtt.isConnected() && millis() - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
             publishHeartbeat();
