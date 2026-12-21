@@ -60,6 +60,9 @@ void publishHeartbeat() {
     hb["mqtt_reconnects"] = mqtt.reconnectCount();
     hb["dhcp_seen"] = dhcpListener.seen();
     hb["dhcp_pub"] = dhcpListener.published();
+    hb["dhcp_rx"] = dhcpListener.received();
+    hb["dhcp_binds"] = dhcpListener.bindCount();
+    hb["dhcp_err"] = dhcpListener.lastError();
     hb["reset_reason"] = resetReason();
     hb["boot"] = !bootReported;   // true exactly once after every restart
 

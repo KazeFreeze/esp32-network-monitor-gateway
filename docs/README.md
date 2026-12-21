@@ -37,6 +37,15 @@ The device id is `gw1` (`DEVICE_ID` in `config.h`).
 
 Topics before 2.0.0 (HiveMQ Cloud): `home/wol/command` is now `netmon/gw1/cmd`, `home/wol/heartbeat` is now `.../telemetry/heartbeat`, `home/wol/scan/result` is now `.../telemetry/scan`, and `home/wol/status` (ping results) is now `.../telemetry/ping`. Note that `netmon/gw1/status` has a different meaning from the old `home/wol/status`.
 
+### DHCP listener on the PLDT HG8145X6 (2026-12-21)
+
+On this router the listener receives nothing. The router drops DHCP-shaped
+datagrams to UDP 67 between LAN clients, broadcast and unicast alike, while a
+plain datagram to UDP 67 arrives (`dhcp_rx` counts it). The heartbeat fields
+`dhcp_rx`, `dhcp_binds` and `dhcp_err` exist to tell a socket fault from a
+filtered network. The listener stays in the build because it costs one socket
+and a 100 ms poll, and would work on a router that floods client DHCP traffic.
+
 ### Online / offline
 
 `netmon/gw1/status` is retained. The gateway publishes `online` when it connects. Its Last Will is `offline`, which the broker publishes about 90 seconds after the gateway vanishes (1.5 times the keepalive). Before a planned restart or an OTA update the gateway publishes `offline` itself. A new subscriber gets the current state immediately.
