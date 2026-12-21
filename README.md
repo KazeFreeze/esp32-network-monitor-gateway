@@ -7,6 +7,7 @@ For a full writeup on how this was built, see the [blog post](https://bernardtap
 ## Key Features
 
 - **Dual-sweep ARP scanner**: finds every device on the subnet, including phones and laptops in WiFi power save, in about 45 seconds without blocking anything else.
+- **Device identity**: reports DHCP broadcasts from joining clients and answers targeted mDNS reverse lookups for private addresses on the local subnet.
 - **Wake-on-LAN over MQTT**: send a magic packet to any local device with a JSON command.
 - **Presence signal**: a retained `online` / `offline` status with an MQTT Last Will, plus a heartbeat with signal strength, heap, and the reason for the last reset.
 - **Self-healing**: task watchdog, reconnect with backoff, and a reboot when WiFi or the broker stay unreachable.
@@ -28,6 +29,10 @@ pio device monitor
 
 `secrets.h` needs `WIFI_SSID`, `WIFI_PASS`, `MQTT_SERVER`, `MQTT_PORT`, `MQTT_USER` and `MQTT_PASS`. Everything else (device id, topics, timings, TX power) has a default in `include/config.h`.
 
+Run `pio test -e native` from `firmware/` for the host-side packet and command tests. These need no board or credentials.
+
+For a staged rollout, the reception-only build at commit `a6da41b` reports `dhcp_seen` in the heartbeat. Check that it increases when another client rejoins WiFi. The full listener in 2.1.0 adds `dhcp_pub` and DHCP reports. Firmware 2.2.0 also supports the `mdns` command.
+
 ### OTA updates
 
 Define `OTA_PASSWORD` in `secrets.h` and flash once over USB. After that:
@@ -44,6 +49,12 @@ The gateway listens for JSON commands on `netmon/gw1/cmd` and publishes under `n
 
 ```json
 { "cmd": "scan" }
+```
+
+To ask one device for its local name, send this command and match the echoed IP on `netmon/gw1/telemetry/mdns`. An empty `host` with no error means the gateway obtained no name.
+
+```json
+{ "cmd": "mdns", "ip": "192.168.1.31" }
 ```
 
 ## n8n workflow

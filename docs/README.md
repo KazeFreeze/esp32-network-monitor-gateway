@@ -1,6 +1,6 @@
 # ESP32 Network Monitor MQTT API Reference
 
-The gateway connects to a Mosquitto broker over TLS and answers JSON commands. Firmware version 2.1.0.
+The gateway connects to a Mosquitto broker over TLS and answers JSON commands. Firmware version 2.2.0.
 
 ## Broker
 
@@ -31,6 +31,7 @@ The device id is `gw1` (`DEVICE_ID` in `config.h`).
 | `netmon/gw1/telemetry/heartbeat` | from device | 0 | Health report every 60 s and on every connect |
 | `netmon/gw1/telemetry/scan` | from device | 0 | Scan events and discovered devices |
 | `netmon/gw1/telemetry/ping` | from device | 0 | Ping results |
+| `netmon/gw1/telemetry/mdns` | from device | 0 | Reverse name lookup results |
 | `netmon/gw1/telemetry/dhcp` | from device | 0 | DHCP client identity on join |
 | `netmon/gw1/telemetry/wake` | from device | 0 | Wake-on-LAN acknowledgements |
 
@@ -75,6 +76,28 @@ Three ICMP echoes. Takes 2 to 5 seconds, during which other commands wait. Resul
 ```
 
 `latency` is the average in milliseconds, `timestamp` is the gateway's uptime in milliseconds. `ip` must be a literal IPv4 address; anything else returns `"online": false, "error": "invalid_ip"` (new in 2.0.0).
+
+### Reverse mDNS lookup (2.2.0)
+
+```json
+{ "cmd": "mdns", "ip": "192.168.1.31" }
+```
+
+The gateway sends one PTR question for `31.1.168.192.in-addr.arpa` directly to the requested address on UDP 5353. It uses an ephemeral source port, leaving the local mDNS responder available for OTA. The scanner and MQTT loop keep running. A queued ping waits for the lookup to finish because ping blocks the main loop.
+
+The reply on `netmon/gw1/telemetry/mdns` echoes the requested IP.
+
+```json
+{ "ip": "192.168.1.31", "host": "test-node.local" }
+```
+
+| Outcome | Reply fields besides `ip` |
+|---|---|
+| No matching answer within 1,500 ms or unable to send | `"host": ""` |
+| Another lookup is active | `"host": "", "error": "busy"` |
+| Invalid or missing target | `"host": "", "error": "invalid_ip"` |
+
+Use a private IPv4 host address in the gateway's current subnet (10/8, 172.16/12 or 192.168/16). Write all four octets as decimal without leading zeros. Network and broadcast addresses are rejected. The gateway accepts a matching reverse PTR answer only from the target's UDP port 5353.
 
 ### Network scan
 
@@ -145,7 +168,7 @@ Published to `netmon/gw1/telemetry/heartbeat` every 60 seconds and right after e
 {
   "device": "ESP32-Gateway",
   "id": "gw1",
-  "fw": "2.1.0",
+  "fw": "2.2.0",
   "scanning": false,
   "uptime": 3600,
   "rssi": -65,
