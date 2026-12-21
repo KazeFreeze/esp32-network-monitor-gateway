@@ -1,6 +1,6 @@
 # ESP32 Network Monitor MQTT API Reference
 
-The gateway connects to a Mosquitto broker over TLS and answers JSON commands. Firmware version 2.0.0.
+The gateway connects to a Mosquitto broker over TLS and answers JSON commands. Firmware version 2.1.0.
 
 ## Broker
 
@@ -31,6 +31,7 @@ The device id is `gw1` (`DEVICE_ID` in `config.h`).
 | `netmon/gw1/telemetry/heartbeat` | from device | 0 | Health report every 60 s and on every connect |
 | `netmon/gw1/telemetry/scan` | from device | 0 | Scan events and discovered devices |
 | `netmon/gw1/telemetry/ping` | from device | 0 | Ping results |
+| `netmon/gw1/telemetry/dhcp` | from device | 0 | DHCP client identity on join |
 | `netmon/gw1/telemetry/wake` | from device | 0 | Wake-on-LAN acknowledgements |
 
 Topics before 2.0.0 (HiveMQ Cloud): `home/wol/command` is now `netmon/gw1/cmd`, `home/wol/heartbeat` is now `.../telemetry/heartbeat`, `home/wol/scan/result` is now `.../telemetry/scan`, and `home/wol/status` (ping results) is now `.../telemetry/ping`. Note that `netmon/gw1/status` has a different meaning from the old `home/wol/status`.
@@ -117,6 +118,25 @@ Publishes `offline` and reboots.
 
 ---
 
+## DHCP observations (2.1.0)
+
+The gateway listens on UDP 67 without sending DHCP replies. It checks up to two datagrams every 100 ms and ignores its own client MAC. A DISCOVER or REQUEST broadcast can produce a message on `netmon/gw1/telemetry/dhcp`. Unicast renewals usually go straight to the router and are invisible here.
+
+```json
+{"mac":"02:00:00:00:00:01","type":"request","hn":"test-node","vc":"test-vendor","prl":"0103060f","rip":"192.168.1.31"}
+```
+
+`mac` comes from the client hardware address in the packet. `type` is `discover` or `request`. Missing options are omitted.
+
+| Field | DHCP option | Value |
+|---|---|---|
+| `hn` | 12 | Hostname, up to 63 printable ASCII bytes |
+| `vc` | 60 | Vendor class, up to 48 printable ASCII bytes, shortened further if JSON escaping would bring the report to 400 bytes |
+| `prl` | 55 | First 48 parameter request codes in order as lowercase hex |
+| `rip` | 50 | Requested IPv4 address, which may differ from the address assigned |
+
+The gateway remembers the last successful report for eight MACs and replaces the oldest entry when full. It suppresses identical reports for ten minutes. A change to any published field, including the message type, allows an immediate report. Option 61 is never published.
+
 ## Heartbeat
 
 Published to `netmon/gw1/telemetry/heartbeat` every 60 seconds and right after every (re)connect to the broker.
@@ -125,7 +145,7 @@ Published to `netmon/gw1/telemetry/heartbeat` every 60 seconds and right after e
 {
   "device": "ESP32-Gateway",
   "id": "gw1",
-  "fw": "2.0.0",
+  "fw": "2.1.0",
   "scanning": false,
   "uptime": 3600,
   "rssi": -65,
@@ -134,6 +154,8 @@ Published to `netmon/gw1/telemetry/heartbeat` every 60 seconds and right after e
   "min_free_heap": 180120,
   "wifi_reconnects": 0,
   "mqtt_reconnects": 1,
+  "dhcp_seen": 8,
+  "dhcp_pub": 5,
   "reset_reason": "power_on",
   "boot": false
 }
@@ -144,6 +166,8 @@ Published to `netmon/gw1/telemetry/heartbeat` every 60 seconds and right after e
 | `uptime` | Seconds since boot |
 | `free_heap`, `min_free_heap` | Free heap now and the lowest it has been since boot, in bytes. A steadily falling minimum means a leak. |
 | `wifi_reconnects`, `mqtt_reconnects` | Reconnections since boot, not counting the first connection |
+| `dhcp_seen` | Valid DISCOVER and REQUEST packets from other clients since boot, including repeats |
+| `dhcp_pub` | DHCP reports successfully published since boot, after duplicate suppression |
 | `reset_reason` | Why the last restart happened: `power_on`, `software` (restart command, OTA, self-healing), `watchdog`, `brownout`, `panic`, `reset_pin`, `other` |
 | `boot` | `true` on the first heartbeat after a restart, `false` afterwards. Use this, not `uptime`, to detect reboots. |
 
