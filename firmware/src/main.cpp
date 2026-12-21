@@ -8,6 +8,7 @@
 #include "StatusManager.h"
 #include "NetworkScanner.h"
 #include "DhcpListener.h"
+#include "MdnsResolver.h"
 
 #ifdef OTA_PASSWORD
 #include <ArduinoOTA.h>
@@ -22,6 +23,7 @@ WolManager wol;
 StatusManager status;
 NetworkScanner scanner(onScanResult);
 DhcpListener dhcpListener;
+MdnsResolver resolver(mqtt);
 static uint8_t datagram[1472 + 1];  // IPv4 MTU 1500, plus one byte to detect oversize
 
 static unsigned long lastHeartbeat = 0;
@@ -138,7 +140,20 @@ static void handleScan() {
     mqtt.publish(TOPIC_SCAN, json);
 }
 
-static void handleCommand(const char* payload) {
+static void commandLoop() {
+    // A blocking ping can outlast the entire PTR deadline. Hold it at the
+    // front of the command queue while the rest of loop() keeps running.
+    static JsonDocument pendingPing;
+    if (!pendingPing.isNull()) {
+        if (!resolver.active()) {
+            handlePing(pendingPing);
+            pendingPing.clear();
+        }
+        return;
+    }
+
+    char payload[MqttManager::MAX_COMMAND_LEN];
+    if (!mqtt.nextCommand(payload, sizeof(payload))) return;
     Serial.printf("[CMD] %s\n", payload);
     JsonDocument doc;
     DeserializationError error = deserializeJson(doc, payload);
@@ -151,7 +166,11 @@ static void handleCommand(const char* payload) {
     if (!cmd) return;
 
     if (strcmp(cmd, "wake") == 0)         handleWake(doc);
-    else if (strcmp(cmd, "ping") == 0)    handlePing(doc);
+    else if (strcmp(cmd, "ping") == 0) {
+        if (resolver.active()) swap(pendingPing, doc);
+        else handlePing(doc);
+    }
+    else if (strcmp(cmd, "mdns") == 0)    resolver.start(doc["ip"].as<JsonString>());
     else if (strcmp(cmd, "scan") == 0)    handleScan();
     else if (strcmp(cmd, "status") == 0)  publishHeartbeat();
     else if (strcmp(cmd, "restart") == 0) restart("restart command");
@@ -173,6 +192,7 @@ static void otaLoop() {
             Serial.println("[OTA] Update starting");
             scanner.cancel();
             dhcpListener.stop();
+            resolver.cancel();
             mqtt.shutdown();
         });
         // handle() does not return while an update is being written.
@@ -214,9 +234,8 @@ void loop() {
         otaLoop();
 #endif
         mqtt.loop();
-
-        char command[MqttManager::MAX_COMMAND_LEN];
-        if (mqtt.nextCommand(command, sizeof(command))) handleCommand(command);
+        resolver.loop(datagram, sizeof(datagram));
+        commandLoop();
 
         scanner.loop();
         dhcpListener.loop(datagram, sizeof(datagram), mqtt);
@@ -227,6 +246,7 @@ void loop() {
     } else {
         scanner.cancel();
         dhcpListener.stop();
+        resolver.cancel();
     }
 
     // Last resort for a stuck radio or network stack. A wrong WiFi password or

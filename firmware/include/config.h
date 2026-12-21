@@ -6,7 +6,7 @@
 
 #include "secrets.h"
 
-#define FW_VERSION "2.1.0"
+#define FW_VERSION "2.2.0"
 
 // --- Identity and topics ---------------------------------------------------
 // The broker's ACL for the netmon-node account only allows:
@@ -26,6 +26,7 @@
 #define TOPIC_PING      TOPIC_BASE "/telemetry/ping"
 #define TOPIC_WAKE      TOPIC_BASE "/telemetry/wake"
 #define TOPIC_DHCP      TOPIC_BASE "/telemetry/dhcp"
+#define TOPIC_MDNS      TOPIC_BASE "/telemetry/mdns"
 
 // --- MQTT ------------------------------------------------------------------
 // Broker allows at most 300 s. 60 s means the broker publishes the "offline"
