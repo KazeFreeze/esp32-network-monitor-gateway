@@ -6,7 +6,7 @@ The gateway connects to a Mosquitto broker over TLS and answers JSON commands. F
 
 | | |
 |---|---|
-| Host | `mqtt.bernardtapiru.com:8883`, TLS 1.2, private CA (`firmware/include/mosquitto_ca.h`) |
+| Host | `mqtt.example.com:8883`, TLS 1.2, private CA (`firmware/include/mosquitto_ca.h`) |
 | Client id | `netmon-gw1` |
 | Account | `netmon-node` |
 | Keepalive | 60 s (broker maximum is 300 s) |
@@ -127,7 +127,7 @@ Messages on `netmon/gw1/telemetry/scan`:
 |---|---|
 | Scan started | `{"event": "scan_started", "first": "192.168.1.1", "hosts": 254}` |
 | Scan already running | `{"event": "scan_rejected", "reason": "already_scanning"}` |
-| Device found | `{"ip": "192.168.1.100", "mac": "2C:F0:5D:57:5C:63", "status": "online", "sweep": 1}` |
+| Device found | `{"ip": "192.168.1.100", "mac": "AA:BB:CC:DD:EE:FF", "status": "online", "sweep": 1}` |
 | Scan complete | `{"event": "scan_complete", "total_found": 15, "sweep1": 10, "sweep2": 5, "duration_ms": 44210}` |
 
 `first`, `hosts` and `duration_ms` are new in 2.0.0. The gateway does not list itself. If WiFi drops during a scan the scan is abandoned and no `scan_complete` is sent.

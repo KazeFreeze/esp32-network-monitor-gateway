@@ -1,7 +1,7 @@
 #ifndef MOSQUITTO_CA_H
 #define MOSQUITTO_CA_H
 
-// Private CA of mqtt.bernardtapiru.com (my-mosquitto, ca/ca.crt).
+// Private CA of the MQTT broker. Replace it with your own.
 // Public certificate, valid until 2036-11-28. The firmware trusts only this
 // CA, so the broker cannot be impersonated with a publicly issued certificate.
 static const char MOSQUITTO_CA[] PROGMEM = R"PEM(

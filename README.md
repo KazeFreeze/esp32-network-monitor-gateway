@@ -74,7 +74,7 @@ In n8n, create an MQTT credential named `my-mosquitto netmon-server`:
 | Field | Value |
 |---|---|
 | Protocol | `mqtts` |
-| Host / Port | `mqtt.bernardtapiru.com` / `8883` |
+| Host / Port | `mqtt.example.com` / `8883` |
 | Username | `netmon-server` |
 | Client ID | leave empty |
 | SSL | on, with the broker's CA certificate (`ca/ca.crt` from my-mosquitto) |
